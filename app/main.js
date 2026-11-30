@@ -26,6 +26,10 @@ const TOOLS = {
   comparar: () => import('./tools/comparar.js'),
   pedaleira: () => import('./tools/pedaleira.js'),
   captura: () => import('./tools/captura.js'),
+  editor: () => import('./tools/editor.js'),
+  lista: () => import('./tools/lista.js'),
+  tab: () => import('./tools/tab.js'),
+  cosmos: () => import('./tools/cosmos.js'),
 };
 
 export function parseHash() {
