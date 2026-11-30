@@ -1,6 +1,7 @@
 // App único: menu, rotas (#/seção/...), carregamento das seções sob demanda e service worker.
 import * as P from '/lib/youtube/player.js';
 import * as PM from '/lib/pocketmaster/session.js';
+import * as MKS from '/lib/mvave/session.js';
 import * as C from '/lib/core/cloud.js';
 import { onSyncStatus, syncStatus } from '/lib/core/sync.js';
 import { $, $$ } from '/lib/core/ui.js';
@@ -92,12 +93,16 @@ window.addEventListener('beforeunload', (e) => {
 // ---------------------------------------------------------------- menu
 function pill() {
   const el = $('#pm-pill');
-  const label = PM.currentLabel(), mon = monitorState().on;
+  const mk = !PM.currentLabel() && MKS.currentLabel();
+  const label = PM.currentLabel() || (mk ? 'MK-300 ' + mk : ''), mon = monitorState().on;
+  const via = mk ? 'usb' : PM.via();
   el.hidden = !label && !mon;
-  el.innerHTML = (label ? `<i class="bi ${PM.via() === 'ble' ? 'bi-bluetooth' : 'bi-usb-symbol'}"></i> <span class="d-none d-sm-inline">${label}</span>` : '') + (mon ? `${label ? ' ' : ''}<i class="bi bi-headphones"></i>` : '');
-  el.title = [label && `Pocket Master conectada pelo ${PM.via() === 'ble' ? 'Bluetooth' : 'USB'}`, mon && 'ouvindo a pedaleira no computador'].filter(Boolean).join(' · ');
+  el.href = mk ? '#/ferramentas/pedaleira?p=mk300' : '#/ferramentas/pedaleira';
+  el.innerHTML = (label ? `<i class="bi ${via === 'ble' ? 'bi-bluetooth' : 'bi-usb-symbol'}"></i> <span class="d-none d-sm-inline">${label}</span>` : '') + (mon ? `${label ? ' ' : ''}<i class="bi bi-headphones"></i>` : '');
+  el.title = [label && `${mk ? 'MK-300' : 'Pocket Master'} conectada pelo ${via === 'ble' ? 'Bluetooth' : 'USB'}`, mon && 'ouvindo a pedaleira no computador'].filter(Boolean).join(' · ');
 }
 PM.onDevice(pill);
+MKS.onDevice(pill);
 onMonitor(pill);
 const syncIcon = { off: 'bi-person-circle', idle: 'bi-cloud', syncing: 'bi-cloud-arrow-up', ok: 'bi-cloud-check', error: 'bi-cloud-slash' };
 function renderAccount(s) {

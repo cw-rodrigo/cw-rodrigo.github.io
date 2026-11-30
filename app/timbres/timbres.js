@@ -5,8 +5,7 @@ import { analyzeTone, tempoEstimate } from '/lib/audio/tone.js';
 import { mono, playSamples, getInput } from '/lib/audio/io.js';
 import { audioSource } from '/lib/widgets/source.js';
 import { drawCurves } from '/lib/widgets/chart.js';
-import * as PM from '/lib/pocketmaster/session.js';
-import { LABELS, USER_PRESETS, NAME_LEN, cleanName, slotLabel } from '/lib/pocketmaster/pm.js';
+import { PEDALS, pedalIds, currentPedal, setCurrentPedal } from '/lib/pedals.js';
 import { blockEditor, applyEdit } from '/lib/pocketmaster/editor.js';
 import { S, db, deleteTone, getTone } from './store.js';
 import { setLive } from '/lib/agent/live.js';
@@ -17,14 +16,34 @@ const st = {
   map: null, audio: null, stems: null, features: null, song: null,
   instrument: db.prefs.instrument || 'guitar',
   macros: null, suggested: null, overrides: { blocks: {} },
+  pedal: currentPedal(), ovBy: {}, maps: {}, builders: {},
   lastSent: null, toneId: null, dirty: false,
   refine: null, refineInfo: '', refineCurve: null, stopPlay: null,
 };
 let view = null, active = false, editor = null;
-const spec = () => T.withOverrides(T.buildSpec(st.macros, st.map), st.overrides);
+// a pedaleira escolhida (Pocket Master ou MK-300): cada uma tem os seus blocos, modelos e ajustes finos
+const PD = () => PEDALS[st.pedal];
+const PM = { device: () => PD().session.device() };
+const buildFor = (id, ov) => T.withOverrides(st.builders[id](st.macros, st.maps[id]), ov || { blocks: {} });
+const spec = () => buildFor(st.pedal, st.overrides);
+async function loadPedal(id) {
+  st.maps[id] ||= await PEDALS[id].session.map();
+  st.builders[id] ||= await PEDALS[id].build();
+}
+async function switchPedal(id) {
+  if (id === st.pedal) return;
+  stopRefine();
+  st.ovBy[st.pedal] = st.overrides;
+  st.pedal = id; setCurrentPedal(id);
+  await loadPedal(id);
+  st.overrides = st.ovBy[id] || { blocks: {} };
+  st.lastSent = null;
+  if (st.macros) renderTone(); else renderPedal();
+}
 
 S.onRemote(() => { if (active) renderLib(); });
-PM.onDevice((type) => {
+for (const id of pedalIds) PEDALS[id].session.onDevice((type) => {
+  if (id !== st.pedal) return;
   if (type === 'knob' || type === 'preset') st.lastSent = null; // mexeram na pedaleira: na próxima vez manda tudo
   if (type === 'disconnect') stopRefine();
   if (active && ['connect', 'disconnect', 'names', 'preset'].includes(type)) renderPedal();
@@ -34,10 +53,11 @@ export default {
   title: 'Timbres',
   async render(el, { q = {} } = {}) {
     view = el; active = true;
-    st.map ||= await PM.map();
+    await loadPedal('pm');
+    await loadPedal(st.pedal);
     el.innerHTML = `
       <h1 class="h2 mb-1">Timbre a partir de uma música</h1>
-      <p class="text-body-secondary">Ouve um trecho, sugere um timbre e monta o preset na sua Pocket Master pelo USB ou Bluetooth.</p>
+      <p class="text-body-secondary">Ouve um trecho, sugere um timbre e monta o preset na sua pedaleira: Sonicake Pocket Master (USB ou Bluetooth) ou M-VAVE MK-300 (USB).</p>
       <section class="card mb-4" aria-labelledby="h-song"><div class="card-body">
         <h2 class="h5" id="h-song"><span class="badge rounded-pill text-bg-primary me-1">1</span> A música</h2>
         <div class="d-flex flex-wrap gap-4 mb-3">
@@ -54,7 +74,9 @@ export default {
       </div></section>
       <section class="card mb-4" id="s-tone" aria-labelledby="h-tone" hidden><div class="card-body" id="tone-body"></div></section>
       <section class="card mb-4" id="s-pedal" aria-labelledby="h-pedal" hidden><div class="card-body">
-        <h2 class="h5" id="h-pedal"><span class="badge rounded-pill text-bg-primary me-1">3</span> Na pedaleira</h2><div id="pedal"></div></div></section>
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-2"><h2 class="h5 mb-0 me-auto" id="h-pedal"><span class="badge rounded-pill text-bg-primary me-1">3</span> Na pedaleira</h2>
+          <div class="btn-group btn-group-sm" role="group" aria-label="Pedaleira">${pedalIds.map((id) => `<input type="radio" class="btn-check" name="t-pedal" id="t-pd-${id}" value="${id}"${id === st.pedal ? ' checked' : ''}><label class="btn btn-outline-secondary" for="t-pd-${id}">${PEDALS[id].short}</label>`).join('')}</div></div>
+        <div id="pedal"></div></div></section>
       <section aria-labelledby="h-lib" class="mb-4">
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2"><h2 class="h5 mb-0" id="h-lib">Meus timbres</h2>
           <label class="btn btn-sm btn-outline-secondary mb-0"><i class="bi bi-upload"></i> Importar (.json)<input type="file" id="imp-file" accept="application/json,.json" hidden></label></div>
@@ -120,7 +142,7 @@ async function analyzeSource(bpm = st.features?.bpm) {
     st.features = f;
     st.macros = T.macrosFromFeatures(f, st.instrument);
     st.suggested = structuredClone(st.macros);
-    st.overrides = { blocks: {} };
+    st.overrides = { blocks: {} }; st.ovBy = {};
     st.toneId = null; st.lastSent = null; st.refineCurve = null; st.dirty = true;
     workDone();
     if (!active) return;
@@ -176,10 +198,10 @@ function renderTone() {
   $('#tone-desc').textContent = T.describe(m) + (st.features.separated ? '' : ' (analisado com a música inteira)');
   renderChart();
   editor = blockEditor($('#adv-body'), {
-    map: st.map, compact: true,
+    map: st.maps[st.pedal], compact: true, labels: PD().labels, modules: PD().modules, find: PD().find,
     onChange: (ch) => {
       const cur = spec();
-      const next = applyEdit(st.map, cur, ch);
+      const next = applyEdit(st.maps[st.pedal], cur, ch, PD().find);
       const o = (st.overrides.blocks[ch.key] ||= {});
       const b = next.blocks[ch.key];
       if (ch.type === 'model') st.overrides.blocks[ch.key] = { model: b.model, params: { ...b.params }, on: true };
@@ -197,8 +219,10 @@ function renderTone() {
     if (k === 'bpm' && !(v >= 40 && v <= 240)) return;
     st.macros[k] = v;
     // mudou um controle geral: os ajustes finos daquele assunto deixam de valer
-    if (['bass', 'mid', 'treble', 'presence'].includes(k)) { st.macros.dev = null; delete st.overrides.blocks.eq; }
-    if (k === 'gain') { delete st.overrides.blocks.amp; delete st.overrides.blocks.ir; delete st.overrides.blocks.drv; }
+    // vale para as duas pedaleiras (cada uma com os seus blocos)
+    const drop = (what) => { for (const id of pedalIds) { const ov = id === st.pedal ? st.overrides : st.ovBy[id]; for (const b of PEDALS[id].owns[what]) delete ov?.blocks?.[b]; } };
+    if (['bass', 'mid', 'treble', 'presence'].includes(k)) { st.macros.dev = null; drop('tone'); }
+    if (k === 'gain') drop('gain');
     const out = el.parentElement.querySelector('output');
     if (out) out.textContent = (FMT[k] || String)(v);
     $('#tone-desc').textContent = T.describe(st.macros);
@@ -208,7 +232,7 @@ function renderTone() {
     const b = e.target.closest('button');
     if (!b) return;
     if (b.dataset.l) listen(b.dataset.l);
-    if (b.dataset.t === 'reset') { st.macros = structuredClone(st.suggested); st.overrides = { blocks: {} }; renderTone(); changed(true); }
+    if (b.dataset.t === 'reset') { st.macros = structuredClone(st.suggested); st.overrides = { blocks: {} }; st.ovBy = {}; renderTone(); changed(true); }
     if (b.dataset.t === 'keep') keepTone();
     if (b.dataset.t === 'export') download(`timbre-${slug(st.song?.title || 'timbre')}.json`, toneRecord());
   };
@@ -240,6 +264,7 @@ function renderChart() {
 
 function renderSpec(withEditor = false) {
   const s = spec();
+  const LABELS = PD().labels;
   $('#spec-summary').innerHTML = (s.chain || []).map((key) => {
     const b = s.blocks[key];
     if (!b) return '';
@@ -264,29 +289,36 @@ function changed(rerenderEditor = false) {
 function renderPedal() {
   const box = $('#pedal');
   if (!box) return;
-  if (!PM.canConnect()) {
-    box.innerHTML = `${PM.connectButtonsHtml()}<p class="small text-body-secondary mt-2 mb-0">Enquanto isso, dá para montar o preset à mão com o resumo acima.</p>`;
+  const D = PD(), SES = D.session;
+  const pedalPick = $('#s-pedal');
+  if (pedalPick && !pedalPick.dataset.wired) {
+    pedalPick.dataset.wired = '1';
+    pedalPick.addEventListener('change', (e) => { if (e.target.name === 't-pedal') switchPedal(e.target.value); });
+  }
+  if (!SES.canConnect()) {
+    box.innerHTML = `${SES.connectButtonsHtml()}<p class="small text-body-secondary mt-2 mb-0">Enquanto isso, dá para montar o preset à mão com o resumo acima.</p>`;
     return;
   }
-  const pm = PM.device();
+  const pm = SES.device();
   if (!pm) {
-    box.innerHTML = `<p>Conecte a Pocket Master:</p>${PM.connectButtonsHtml()}`;
+    box.innerHTML = `<p>Conecte a ${D.short}:</p>${SES.connectButtonsHtml()}`;
     box.onclick = async (e) => {
       const b = e.target.closest('[data-connect]');
       if (!b) return;
       busyButton(b, true, 'Conectando…');
-      try { await PM.connect(b.dataset.connect); toast('Pedaleira conectada.', 'success'); if (db.prefs.live) sendNow(); } catch (err) { toast(PM.connectError(err), 'danger'); renderPedal(); }
+      try { await SES.connect(b.dataset.connect); toast(`${D.short} conectada.`, 'success'); if (db.prefs.live) sendNow(); } catch (err) { toast(SES.connectError(err), 'danger'); renderPedal(); }
     };
     box.onchange = null;
     return;
   }
-  const slot = db.prefs.slot ?? defaultSlot(pm);
-  const nm = cleanName(st.song?.title || 'Timbre');
+  const slotKey = st.pedal === 'pm' ? 'slot' : 'slot_' + st.pedal;
+  const slot = db.prefs[slotKey] ?? defaultSlot(pm);
+  const nm = D.cleanName(st.song?.title || 'Timbre');
   box.innerHTML = `
     <div class="row g-3">
       <div class="col-lg-6"><div class="border rounded p-3 h-100">
         <h3 class="h6">Experimentar</h3>
-        <p class="small mb-2">Conectada pelo ${pm.via === 'ble' ? '<i class="bi bi-bluetooth"></i> Bluetooth' : '<i class="bi bi-usb-symbol"></i> USB'}: <strong>${esc(pm.name)}</strong> · em edição: <strong>${esc(PM.currentLabel())}</strong> <button class="btn btn-link btn-sm p-0 align-baseline" type="button" data-p="disconnect">desconectar</button></p>
+        <p class="small mb-2">Conectada pelo ${pm.via === 'ble' ? '<i class="bi bi-bluetooth"></i> Bluetooth' : '<i class="bi bi-usb-symbol"></i> USB'}: <strong>${esc(pm.name)}</strong> · em edição: <strong>${esc(SES.currentLabel())}</strong> <button class="btn btn-link btn-sm p-0 align-baseline" type="button" data-p="disconnect">desconectar</button></p>
         <div class="d-flex flex-wrap gap-2 mb-2">
           <button class="btn btn-primary btn-sm" type="button" data-p="send"><i class="bi bi-send"></i> Mandar o timbre</button>
           <button class="btn btn-outline-secondary btn-sm" type="button" data-p="undo" title="Descarta o que foi mandado e recarrega o preset salvo">Desfazer</button>
@@ -297,11 +329,11 @@ function renderPedal() {
       <div class="col-lg-6"><div class="border rounded p-3 h-100">
         <h3 class="h6">Salvar na pedaleira</h3>
         <div class="row g-2">
-          <div class="col-sm-7"><label class="form-label small mb-0" for="pm-slot">Preset</label><select class="form-select form-select-sm" id="pm-slot">${Array.from({ length: USER_PRESETS }, (_, i) => `<option value="${i}"${i === slot ? ' selected' : ''}>${slotLabel(i)} · ${esc(pm.names[i] || '')}</option>`).join('')}</select></div>
-          <div class="col-sm-5"><label class="form-label small mb-0" for="pm-name">Nome</label><input class="form-control form-control-sm" type="text" id="pm-name" maxlength="${NAME_LEN}" value="${esc(nm)}"></div>
+          <div class="col-sm-7"><label class="form-label small mb-0" for="pm-slot">Preset</label><select class="form-select form-select-sm" id="pm-slot">${Array.from({ length: D.slots }, (_, i) => `<option value="${i}"${i === slot ? ' selected' : ''}>${D.slotLabel(i)} · ${esc(pm.names[i] || '')}</option>`).join('')}</select></div>
+          <div class="col-sm-5"><label class="form-label small mb-0" for="pm-name">Nome</label><input class="form-control form-control-sm" type="text" id="pm-name" maxlength="${D.nameLen}" value="${esc(nm)}"></div>
         </div>
         <button class="btn btn-outline-primary btn-sm mt-2" type="button" data-p="save"><i class="bi bi-save"></i> Salvar</button>
-        <p class="small text-body-secondary mt-2 mb-0">Até 10 letras, sem acentos. Uma cópia do preset que estava lá fica em <a href="#/ferramentas/pedaleira">Pocket Master → cópias de segurança</a>.</p>
+        <p class="small text-body-secondary mt-2 mb-0">${D.nameHint} Uma cópia do preset que estava lá fica em ${D.backupsAt}.</p>
       </div></div>
       <div class="col-12"><div class="border rounded p-3">
         <h3 class="h6">Ajuste fino ouvindo a pedaleira</h3>
@@ -317,7 +349,7 @@ function renderPedal() {
   fillInputs();
   box.onchange = (e) => {
     if (e.target.id === 'pm-live') { db.prefs.live = e.target.checked; S.save(); if (db.prefs.live) sendNow(); }
-    if (e.target.id === 'pm-slot') { db.prefs.slot = Number(e.target.value); S.save(); }
+    if (e.target.id === 'pm-slot') { db.prefs[slotKey] = Number(e.target.value); S.save(); }
     if (e.target.id === 'pm-input') { db.prefs.inputId = e.target.value; S.save(); }
   };
   box.onclick = async (e) => {
@@ -327,13 +359,14 @@ function renderPedal() {
     if (b.dataset.p === 'undo') { try { await pm.select(pm.current ?? 0); st.lastSent = null; toast('Voltou ao preset salvo.'); } catch (err) { toast(err.message, 'danger'); } }
     if (b.dataset.p === 'save') savePreset(b);
     if (b.dataset.p === 'refine') toggleRefine();
-    if (b.dataset.p === 'disconnect') { stopRefine(); PM.disconnect(); }
+    if (b.dataset.p === 'disconnect') { stopRefine(); SES.disconnect(); }
   };
 }
 
 function defaultSlot(pm) {
-  for (let i = USER_PRESETS - 1; i >= 0; i--) if (!pm.names[i]) return i;
-  return USER_PRESETS - 1;
+  const n = PD().slots;
+  for (let i = n - 1; i >= 0; i--) if (!pm.names[i]) return i;
+  return n - 1;
 }
 
 async function sendNow(announce = false) {
@@ -353,16 +386,17 @@ async function sendDiff() {
 
 async function savePreset(btn) {
   const slot = Number($('#pm-slot').value);
-  const name = cleanName($('#pm-name').value) || 'Timbre';
+  const D = PD();
+  const name = D.cleanName($('#pm-name').value) || 'Timbre';
   const old = PM.device().names[slot] || '';
-  if (!(await confirmBox(`Salvar "${name}" no ${slotLabel(slot)}${old ? `, no lugar de "${old}"` : ''}? Uma cópia do que está lá fica guardada.`, { ok: 'Salvar' }))) return;
+  if (!(await confirmBox(`Salvar "${name}" no ${D.slotLabel(slot)}${old ? `, no lugar de "${old}"` : ''}? Uma cópia do que está lá fica guardada.`, { ok: 'Salvar' }))) return;
   busyButton(btn, true, 'Salvando…');
   try {
     const s = spec();
-    await PM.saveWithBackup(slot, name, s);
+    await D.session.saveWithBackup(slot, name, s);
     st.lastSent = s;
-    db.prefs.slot = slot; S.save();
-    toast(`Salvo no ${slotLabel(slot)} como "${name}".`, 'success');
+    db.prefs[st.pedal === 'pm' ? 'slot' : 'slot_' + st.pedal] = slot; S.save();
+    toast(`Salvo no ${D.slotLabel(slot)} como "${name}".`, 'success');
   } catch (e) { toast(e.message || 'Não consegui salvar.', 'danger'); }
   renderPedal();
 }
@@ -373,7 +407,7 @@ async function fillInputs() {
   try {
     const inputs = await listInputs();
     if (!inputs.some((d) => d.label)) { sel.innerHTML = '<option value="">Toque em "Começar o ajuste" para listar as entradas</option>'; return; }
-    const want = db.prefs.inputId && inputs.find((d) => d.deviceId === db.prefs.inputId) ? db.prefs.inputId : guessPedalInput(inputs)?.deviceId || '';
+    const want = db.prefs.inputId && inputs.find((d) => d.deviceId === db.prefs.inputId) ? db.prefs.inputId : guessPedalInput(inputs, PD().audio)?.deviceId || '';
     sel.innerHTML = '<option value="">Escolha a entrada da pedaleira…</option>' + inputs.map((d) => `<option value="${esc(d.deviceId)}"${d.deviceId === want ? ' selected' : ''}>${esc(d.label || 'Entrada sem nome')}</option>`).join('');
   } catch { /* sem lista */ }
 }
@@ -383,14 +417,14 @@ async function toggleRefine() {
   if (!$('#pm-input').value) {
     try { const s = await getInput(); s.getTracks().forEach((t) => t.stop()); } catch { toast('Permita o uso da entrada de áudio para o ajuste fino.', 'warning'); return; }
     await fillInputs();
-    if (!$('#pm-input').value) { toast('Escolha a entrada de áudio da pedaleira (Pocket Master / USB) e toque em Começar de novo.'); return; }
+    if (!$('#pm-input').value) { toast(`Escolha a entrada de áudio da pedaleira (${PD().short} / USB) e toque em Começar de novo.`); return; }
   }
   const deviceId = $('#pm-input').value;
   db.prefs.inputId = deviceId; S.save();
   if (!st.lastSent) await sendNow();
   try {
     st.refine = await startRefine({
-      deviceId, target: st.features, getSpec: spec,
+      deviceId, target: st.features, getSpec: spec, eqPerDb: PD().eqPerDb, eqMax: PD().eqMax,
       setParam: (block, name, value) => {
         const o = (st.overrides.blocks[block] ||= {});
         o.model ||= spec().blocks[block].model;
@@ -426,9 +460,11 @@ function toneRecord() {
     app: 'timbres', version: 1,
     name: st.song?.title || 'Timbre',
     song: st.song ? { title: st.song.title, ytId: st.song.ytId || null, start: st.song.start ?? null, end: st.song.end ?? null } : null,
-    instrument: st.instrument, macros: st.macros, overrides: st.overrides,
+    instrument: st.instrument, macros: st.macros,
+    overrides: st.pedal === 'pm' ? st.overrides : st.ovBy.pm || { blocks: {} },
+    overridesMk300: st.pedal === 'mk300' ? st.overrides : st.ovBy.mk300 || { blocks: {} },
     features: { curve: f.curve, gain: f.gain, reverb: f.reverb, bpm: f.bpm, compression: f.compression, separated: f.separated },
-    ...spec(), // mesmo formato dos arquivos de timbre do pocket-master-mcp
+    ...buildFor('pm', st.pedal === 'pm' ? st.overrides : st.ovBy.pm), // mesmo formato dos arquivos de timbre do pocket-master-mcp
   };
 }
 function keepTone() {
@@ -448,7 +484,8 @@ function openTone(t) {
   st.instrument = t.instrument || 'guitar';
   st.macros = structuredClone(t.macros);
   st.suggested = structuredClone(t.macros);
-  st.overrides = structuredClone(t.overrides || { blocks: {} });
+  st.ovBy = { pm: structuredClone(t.overrides || { blocks: {} }), mk300: structuredClone(t.overridesMk300 || { blocks: {} }) };
+  st.overrides = st.ovBy[st.pedal];
   st.audio = null; st.stems = null; st.lastSent = null; st.refineCurve = null;
   st.toneId = t.id; st.dirty = false;
   st.song = t.song ? { ...t.song } : null;

@@ -10,7 +10,7 @@ const TOOLS = [
   ['comparar', 'bi-graph-up', 'Comparar áudios', 'Compara dois áudios (vídeo, arquivo ou gravação): curva de frequências, distorção, compressão, reverb e andamento.'],
   ['captura', 'bi-bounding-box-circles', 'Captura de elemento', 'Print de só uma parte de qualquer site, como o Inspecionar do DevTools: passe o mouse para destacar e clique para capturar. Favorito ou extensão para Chrome/Edge.'],
   ['#/agentes', 'bi-robot', 'Agentes de IA (MCP)', 'Deixe assistentes como Claude, ChatGPT ou Cursor gerenciarem suas cifras, repertórios, timbres e projetos da DAW pelo protocolo MCP.'],
-  ['pedaleira', 'bi-usb-symbol', 'Pocket Master', 'Conecta a Sonicake Pocket Master pelo USB ou Bluetooth: troca de preset, edição de todos os blocos, salvar, importar/exportar e cópias de segurança.'],
+  ['pedaleira', 'bi-usb-symbol', 'Pedaleira (Pocket Master e MK-300)', 'Conecta a Sonicake Pocket Master (USB ou Bluetooth) ou a M-VAVE MK-300 (USB): troca de preset, edição de todos os blocos, salvar, importar/exportar, ouvir pelo computador e cópias de segurança.'],
 ];
 export default {
   title: 'Ferramentas',

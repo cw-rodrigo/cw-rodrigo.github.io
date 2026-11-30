@@ -49,7 +49,7 @@ export function macrosFromFeatures(f, instrument = 'guitar') {
 }
 
 // faixas de ganho -> amplificadores
-const TIERS = [
+export const TIERS = [
   { max: 0.22, name: 'limpo', knob: [10, 30] },
   { max: 0.42, name: 'quase saturando', knob: [35, 60] },
   { max: 0.62, name: 'crunch', knob: [45, 70] },

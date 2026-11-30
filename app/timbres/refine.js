@@ -3,13 +3,15 @@
 import { Recorder, mono, getInput, listInputs } from '/lib/audio/io.js';
 import { analyzeTone, curveMean } from '/lib/audio/tone.js';
 import { PEDAL_NAME } from '/lib/pocketmaster/pm.js';
+import { AUDIO_NAME as MK_AUDIO } from '/lib/mvave/mk300.js';
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const bandFreq = (name) => { const m = /([\d.]+)\s*(k?)hz/i.exec(name); return m ? parseFloat(m[1]) * (m[2] ? 1000 : 1) : null; };
 
 export { listInputs };
-export function guessPedalInput(inputs) {
-  return inputs.find((d) => PEDAL_NAME.test(d.label)) || inputs.find((d) => /usb/i.test(d.label)) || null;
+export function guessPedalInput(inputs, prefer = null) {
+  if (prefer) { const p = inputs.find((d) => prefer.test(d.label)); if (p) return p; }
+  return inputs.find((d) => PEDAL_NAME.test(d.label)) || inputs.find((d) => MK_AUDIO.test(d.label)) || inputs.find((d) => /usb/i.test(d.label)) || null;
 }
 
 /**
@@ -56,7 +58,8 @@ export async function startRefine(opts) {
       if (!fc) continue;
       const d = curveMean(t.curve, fc / 1.41, fc * 1.41) - curveMean(f.curve, fc / 1.41, fc * 1.41);
       diffs.push({ fc, d });
-      const next = Math.round(clamp(val + clamp(0.6 * d * 3, -12, 12), -50, 50));
+      const per = opts.eqPerDb ?? 3, max = opts.eqMax ?? 50; // Pocket Master: ~3 unidades por dB; MK-300: dB direto
+      const next = Math.round(clamp(val + clamp(0.6 * d * per, -4 * per, 4 * per), -max, max));
       if (next !== val) changes.push(['eq', name, next]);
     }
     if (!eq.on) changes.push(['eq', '__on', 1]);

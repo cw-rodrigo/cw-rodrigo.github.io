@@ -5,6 +5,7 @@ import { slotLabel, cleanName, USER_PRESETS, TOTAL_PRESETS, NAME_LEN } from '/li
 import { $, esc, toast, download, slug, confirmBox, busyButton } from '/lib/core/ui.js';
 import * as MON from '/lib/pocketmaster/monitor.js';
 import { captureError } from '/lib/audio/io.js';
+import { PEDALS, pedalIds, currentPedal, setCurrentPedal } from '/lib/pedals.js';
 
 let active = false;
 let editor = null;
@@ -19,21 +20,23 @@ PM.onDevice((type) => {
 PM.backupStore.onRemote(() => { if (active) drawBackups(); });
 
 export default {
-  title: 'Pocket Master',
-  render(el) {
+  title: 'Pedaleira',
+  async render(el, { q = {} } = {}) {
+    const which = PEDALS[q.p] ? q.p : currentPedal();
+    setCurrentPedal(which);
+    const tabs = `<ul class="nav nav-pills mb-3">${pedalIds.map((id) => `<li class="nav-item"><a class="nav-link${id === which ? ' active' : ''}" href="#/ferramentas/pedaleira?p=${id}">${PEDALS[id].short}</a></li>`).join('')}</ul>`;
+    if (which === 'mk300') {
+      const MK = await import('./pedaleira-mk300.js');
+      el.innerHTML = tabs + '<div id="pd-body"></div>';
+      const offMk = MK.render($('#pd-body'), monitorCardHtml());
+      const offMon = listenCard();
+      return () => { offMk?.(); offMon(); };
+    }
     active = true;
-    el.innerHTML = `<div class="d-flex flex-wrap align-items-end justify-content-between gap-2 mb-3">
+    el.innerHTML = tabs + `<div class="d-flex flex-wrap align-items-end justify-content-between gap-2 mb-3">
         <div><h1 class="h2 mb-1">Pocket Master</h1><p class="text-body-secondary mb-0">Editor da Sonicake Pocket Master pelo USB (Web MIDI) ou Bluetooth (Web Bluetooth). Projeto não oficial.</p></div>
       </div>
-      <section class="card mb-3" aria-labelledby="h-mon"><div class="card-body">
-        <div class="d-flex flex-wrap align-items-center gap-3">
-          <div class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" role="switch" id="pm-mon"><label class="form-check-label fw-bold" for="pm-mon" id="h-mon"><i class="bi bi-headphones"></i> Ouvir a pedaleira no computador</label></div>
-          <label class="d-flex align-items-center gap-2 small mb-0" for="pm-mon-vol">Volume <input class="form-range" type="range" id="pm-mon-vol" min="0" max="100" style="width:8rem"></label>
-          <div class="daw-meter flex-grow-1" style="height:8px;max-width:14rem" title="Nível do som que chega da pedaleira"><div id="pm-mon-lvl"></div></div>
-          <span class="small text-body-secondary" id="pm-mon-info"></span>
-        </div>
-        <p class="small text-body-secondary mt-2 mb-0">Toca nos alto-falantes ou fones do computador o som que sai da Pocket Master pelo cabo USB-C (ela funciona como uma placa de som; não precisa conectar o controle abaixo). Continua tocando enquanto você navega pelo site. O computador acrescenta um pequeno atraso; para tocar junto, os fones ligados na própria pedaleira não têm atraso.</p>
-      </div></section>
+      ${monitorCardHtml()}
       <div id="pm-main"></div>
       <section class="mt-4"><h2 class="h5">Cópias de segurança</h2><p class="small text-body-secondary">Antes de salvar por cima de um preset (aqui ou no Timbres), uma cópia do que estava lá fica guardada${''} — e vai para a sua conta, se você tiver entrado.</p><div id="pm-backups"></div></section>`;
     draw();
@@ -192,4 +195,17 @@ function listenCard() {
   };
   vol.oninput = () => MON.setMonitorVolume(Number(vol.value) / 100);
   return () => { off(); cancelAnimationFrame(raf); };
+}
+
+/** Cartão "ouvir a pedaleira" (o mesmo para as duas pedaleiras). */
+function monitorCardHtml() {
+  return `<section class="card mb-3" aria-labelledby="h-mon"><div class="card-body">
+        <div class="d-flex flex-wrap align-items-center gap-3">
+          <div class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" role="switch" id="pm-mon"><label class="form-check-label fw-bold" for="pm-mon" id="h-mon"><i class="bi bi-headphones"></i> Ouvir a pedaleira no computador</label></div>
+          <label class="d-flex align-items-center gap-2 small mb-0" for="pm-mon-vol">Volume <input class="form-range" type="range" id="pm-mon-vol" min="0" max="100" style="width:8rem"></label>
+          <div class="daw-meter flex-grow-1" style="height:8px;max-width:14rem" title="Nível do som que chega da pedaleira"><div id="pm-mon-lvl"></div></div>
+          <span class="small text-body-secondary" id="pm-mon-info"></span>
+        </div>
+        <p class="small text-body-secondary mt-2 mb-0">Toca nos alto-falantes ou fones do computador o som que sai da pedaleira pelo cabo USB-C (ela funciona como uma placa de som; não precisa conectar o controle abaixo). Continua tocando enquanto você navega pelo site. O computador acrescenta um pequeno atraso; para tocar junto, os fones ligados na própria pedaleira não têm atraso.</p>
+      </div></section>`;
 }
