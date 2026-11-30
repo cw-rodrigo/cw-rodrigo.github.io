@@ -11,6 +11,7 @@ const H = '#/cifras';
 const CAN_TAB = canCaptureTab();
 const ANDROID = /Android/i.test(navigator.userAgent);
 
+import { openTabs } from '/lib/music/ccsearch.js';
 import { S, db, save, touch, getList, getSong, songKey, shiftedKey, keyLabel, transposedContent, wrap, newSong, newList, itemsOf, deleteSong } from './store.js';
 
 // ---------------------------------------------------------------- Cifra Club
@@ -47,6 +48,7 @@ function printSongs(entries) {
 
 // ---------------------------------------------------------------- player
 let playingListId = null;
+let tabsNext = 0;
 function markPlaying() {
   const cur = P.current();
   $$('[data-song-row]').forEach((li) => li.classList.toggle('playing', !!cur && li.dataset.songRow === cur.id));
@@ -155,7 +157,8 @@ function viewImport() {
     <textarea class="form-control mb-2" id="imp-text" rows="7" placeholder="Ex.: Pessoal, o repertório de domingo:
 1. https://youtu.be/…
 2. Música tal → https://www.youtube.com/watch?v=…">${esc(st.text)}</textarea>
-    <button class="btn btn-primary" type="button" data-act="find"><i class="bi bi-search"></i> Encontrar músicas</button>
+    <div class="d-flex flex-wrap gap-2 align-items-center"><button class="btn btn-primary" type="button" data-act="find"><i class="bi bi-search"></i> Encontrar músicas</button>
+    <span class="small text-body-secondary">Sem links? <a href="#/ferramentas/lista">Cole só os nomes ou envie um arquivo (PDF, Word, TXT)</a> — dá para salvar a lista aqui no Cifras.</span></div>
     <div id="imp-pl" aria-live="polite"></div>
     <div id="imp-res" class="mt-4"></div>`;
   const res = $('#imp-res');
@@ -315,6 +318,7 @@ function viewList(list) {
       </div>` : `
       <div class="d-flex flex-wrap gap-2 mb-3">
         ${items.some((x) => getSong(x.songId)?.ytId) ? '<button class="btn btn-primary" type="button" data-act="playall"><i class="bi bi-play-fill"></i> Tocar a lista</button>' : ''}
+        <button class="btn btn-outline-primary" type="button" data-act="tabs" title="Abre a busca da cifra de cada música numa aba, na ordem da lista"><i class="bi bi-window-stack"></i> Buscar todas as cifras</button>
         <button class="btn btn-outline-primary" type="button" data-act="batch"><i class="bi bi-pencil-square"></i> Editar em lote</button>
         <button class="btn btn-outline-primary" type="button" data-act="add"><i class="bi bi-plus-lg"></i> Adicionar músicas</button>
         <div class="dropdown"><button class="btn btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">Mais</button>
@@ -325,7 +329,8 @@ function viewList(list) {
             <li><hr class="dropdown-divider"></li>
             <li><button class="dropdown-item text-danger" type="button" data-act="delete"><i class="bi bi-trash"></i> Excluir lista</button></li>
           </ul></div>
-      </div>`}
+      </div>
+      <div class="alert alert-warning small py-2" id="tabs-blocked" hidden></div>`}
     ${items.length ? `<div class="list-group song-rows" id="list-rows">${items.map((it, i) => {
       const s = getSong(it.songId);
       if (!s) return '';
@@ -384,6 +389,17 @@ function viewList(list) {
     const arr = editItems();
     switch (act) {
       case 'play': playingListId = list.id; P.play(getSong(btn.dataset.song), { queue: queueOf(list) }); break;
+      case 'tabs': case 'tabs-next': {
+        const urls = itemsOf(list).map((x) => getSong(x.songId)).filter(Boolean).map((s) => ccUrl(ccLinks(s.artist, s.title)));
+        const box = $('#tabs-blocked');
+        if (act === 'tabs') { const r = openTabs(urls); tabsNext = r.opened; if (!r.blocked) { box.hidden = true; toast(`${r.opened} buscas abertas, na ordem da lista.`, 'success'); break; } }
+        else { window.open(urls[tabsNext], '_blank'); tabsNext++; }
+        if (tabsNext >= urls.length) { box.hidden = true; toast('Todas as buscas foram abertas.', 'success'); break; }
+        const nextSong = getSong(itemsOf(list)[tabsNext].songId);
+        box.hidden = false;
+        box.innerHTML = `O navegador abriu ${tabsNext} de ${urls.length} abas e bloqueou o resto (ele só deixa abrir uma aba por clique). Para abrir todas de uma vez, permita pop-ups para este site no ícone da barra de endereço e clique de novo em “Buscar todas as cifras”. Ou continue: <button class="btn btn-sm btn-warning ms-1" type="button" data-act="tabs-next">Abrir a próxima (${tabsNext + 1} de ${urls.length}): ${esc(nextSong?.title || '')}</button>`;
+        break;
+      }
       case 'playall': { const q = queueOf(list); playingListId = list.id; if (q.length) P.play(q[0], { queue: q }); break; }
       case 'batch': db.drafts[list.id] = { items: list.items.map((x) => ({ ...x })), startedAt: Date.now() }; save(); viewList(list); break;
       case 'commit': list.items = db.drafts[list.id].items; delete db.drafts[list.id]; persist(); toast('Alterações salvas na lista.', 'success'); break;
