@@ -6,7 +6,7 @@ import { PEDAL_NAME } from '/lib/pocketmaster/pm.js';
 import { AUDIO_NAME as MK_AUDIO } from '/lib/mvave/mk300.js';
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-const bandFreq = (name) => { const m = /([\d.]+)\s*(k?)hz/i.exec(name); return m ? parseFloat(m[1]) * (m[2] ? 1000 : 1) : null; };
+const bandFreq = (name) => { const m = /([\d.]+)\s*(k?)hz/i.exec(name) || /^([\d.]+)\s*(k)$/i.exec(name.trim()); return m ? parseFloat(m[1]) * (m[2] ? 1000 : 1) : null; }; // "100Hz", "1.6kHz" e "10k" (EQ de baixo da MK-300)
 
 export { listInputs };
 export function guessPedalInput(inputs, prefer = null) {
