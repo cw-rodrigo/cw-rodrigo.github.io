@@ -31,6 +31,7 @@ const TOOLS = {
   lista: () => import('./tools/lista.js'),
   tab: () => import('./tools/tab.js'),
   cosmos: () => import('./tools/cosmos.js'),
+  modelo: () => import('./tools/modelo.js'),
 };
 
 export function parseHash() {

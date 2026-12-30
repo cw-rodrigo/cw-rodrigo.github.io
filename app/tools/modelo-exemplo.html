@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Recibo</title>
+<style>
+  body { margin: 0; font-family: Georgia, 'Times New Roman', serif; color: #1d1d1f; }
+  .page { width: 794px; min-height: 560px; padding: 48px 56px; box-sizing: border-box; background: #fff; }
+  header { display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #1d1d1f; padding-bottom: 16px; }
+  h1 { font-size: 34px; letter-spacing: .12em; margin: 0; }
+  .num { font: 600 15px/1.4 system-ui, sans-serif; text-align: right; }
+  .valor { font: 700 26px system-ui, sans-serif; background: #f2efe6; padding: 8px 16px; border-radius: 6px; }
+  p { font-size: 18px; line-height: 1.7; }
+  .dados { font: 15px/1.8 system-ui, sans-serif; margin-top: 24px; }
+  .dados b { display: inline-block; width: 110px; color: #555; font-weight: 600; }
+  .ass { margin-top: 56px; display: flex; justify-content: space-between; align-items: flex-end; font: 15px system-ui, sans-serif; }
+  .linha { border-top: 1px solid #1d1d1f; width: 300px; text-align: center; padding-top: 6px; }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <div><h1>RECIBO</h1><div class="num">Nº {{numero|001}}</div></div>
+    <div class="valor">{{valor|R$ 0,00}}</div>
+  </header>
+  <p>Recebi de <strong>{{pagador|Nome de quem pagou}}</strong> a importância de <strong>{{valor_extenso|valor por extenso}}</strong>, referente a {{referente|descrição do serviço}}.</p>
+  <div class="dados">
+    <div><b>CPF/CNPJ</b> {{cpf|000.000.000-00}}</div>
+    <div><b>Data</b> {{data|00/00/0000}}</div>
+    <div><b>Telefone</b> {{telefone|(00) 00000-0000}}</div>
+  </div>
+  <div class="ass">
+    <div>{{cidade|Cidade}}, {{data_extenso|dia de mês de ano}}</div>
+    <div class="linha">{{emitente|Nome de quem recebeu}}</div>
+  </div>
+</div>
+</body>
+</html>
