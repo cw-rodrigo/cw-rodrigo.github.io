@@ -1,7 +1,7 @@
 // Ferramenta: preencher modelos HTML (como um PDF editável) e exportar em JPG/PNG.
 // Os campos vêm das marcações {{campo}} / data-campo do modelo ou, sem elas, de todo texto.
 // Dá para editar no próprio documento, pela lista de campos, ou ler os dados de uma foto (OCR).
-import { prepare, fill, finalHtml, pages, inlineAssets, MARK, IMARK } from '/lib/doc/template.js';
+import { prepare, fill, finalHtml, pages, inlineAssets, initialLists, nextItemId, markEmpty, MARK, IMARK } from '/lib/doc/template.js';
 import { ocr, matchFields } from '/lib/doc/extract.js';
 import { listModels, getModel, saveModel, deleteModel, onModels, uid } from './modelo-store.js';
 import { setLive } from '/lib/agent/live.js';
@@ -13,8 +13,11 @@ const EDIT_CSS = `[${MARK}]{outline:1px dashed rgba(13,110,253,.45);outline-offs
 [${MARK}]:hover,[${MARK}].tf-on{outline:2px solid #0d6efd;background:rgba(13,110,253,.08)}
 [${MARK}]:focus{outline:2px solid #0d6efd;background:rgba(13,110,253,.12)}
 img[${IMARK}]{outline:1px dashed rgba(13,110,253,.45);cursor:pointer}
-img[${IMARK}]:hover{outline:2px solid #0d6efd}`;
-const st = { m: null, fields: [], doc: null, save: 0, scale: 1, fit: true, ocr: null };
+img[${IMARK}]:hover{outline:2px solid #0d6efd}
+[data-item]{cursor:pointer}
+[data-item].tf-item-on{outline:3px solid #fd7e14!important;outline-offset:-3px;position:relative;z-index:1}
+[data-opcional][data-vazio]{display:revert!important;opacity:.4}`;
+const st = { m: null, fields: [], doc: null, save: 0, scale: 1, fit: true, ocr: null, lists: [], item: null };
 
 export default {
   title: 'Preencher modelo',
@@ -28,6 +31,9 @@ export default {
         .tf-fields .tf-row.on{background:var(--bs-primary-bg-subtle);border-radius:.375rem}
         .tf-fields .tf-lab{font-size:.78rem;color:var(--bs-secondary-color)}
         .tf-fields .tf-row.label-row input{font-size:.8rem;color:var(--bs-secondary-color)}
+        .tf-secs{max-height:46vh;overflow:auto}
+        .tf-sec{border:1px solid var(--bs-border-color);margin-bottom:.4rem}
+        .tf-sec.on{border-color:#fd7e14;background:var(--bs-warning-bg-subtle)}
       </style>
       <h1 class="h2 mb-1">Preencher modelo (HTML)</h1>
       <p class="text-body-secondary">Abra um modelo em HTML, edite os textos direto no documento ou pela lista, leia os dados de uma foto e exporte em JPG. Os modelos ficam salvos neste aparelho.</p>
@@ -43,6 +49,11 @@ export default {
           </div>
         </div>
         <p class="small text-body-secondary mt-2 mb-0">Imagens, CSS e fontes que o HTML usa: selecione junto com ele (no mesmo “Abrir”). Marque os campos com <code>{{nome}}</code> ou <code>data-campo="nome"</code>; sem marcações, todo texto vira campo.</p>
+        <details class="small mt-2"><summary>Como preparar um modelo</summary><div class="mt-2">
+          <p class="mb-1"><strong>Campos:</strong> <code>{{nome}}</code> ou <code>{{nome|texto padrão}}</code> no texto; <code>data-campo="nome"</code> num elemento ou numa <code>&lt;img&gt;</code> (troca a imagem). <code>data-rotulo="…"</code> dá o nome que aparece na lista. Sem nenhuma marcação, todo texto vira campo.</p>
+          <p class="mb-1"><strong>Seções (linhas que mudam de tipo):</strong> um elemento com <code>data-lista="escala"</code> guarda os tipos em <code>&lt;template data-componente="tipo" data-rotulo="Nome do tipo"&gt;</code> e as linhas iniciais como elementos com <code>data-componente="tipo"</code>. Campos com o mesmo nome passam de um tipo para o outro. <code>data-estilos="Normal=|Destaque=classe"</code> na lista oferece estilos (uma classe CSS na linha).</p>
+          <p class="mb-0"><strong>Opcional:</strong> <code>data-opcional</code> marca um trecho que some quando fica vazio (com <code>[data-vazio]{display:none}</code> no CSS). Várias páginas: elementos <code>.page</code> viram uma imagem cada.</p>
+        </div></details>
         <div id="tf-pastebox" class="mt-2" hidden><textarea class="form-control form-control-sm font-monospace" id="tf-paste" rows="6" placeholder="&lt;!DOCTYPE html&gt;…"></textarea><button class="btn btn-primary btn-sm mt-2" type="button" data-a="readpaste">Usar este HTML</button></div>
       </div></section>
       <div id="tf-main"></div>`;
@@ -77,14 +88,94 @@ async function fillPick() {
 }
 
 // ---------------------------------------------------------------- abrir e salvar
-function open(m) {
+function open(m, { keepScroll = false } = {}) {
   st.m = m;
-  const { doc, fields, mode } = prepare(m.html);
-  st.fields = fields; st.mode = mode;
+  if (!m.lists) { // primeira vez: as seções iniciais do modelo, com os valores delas
+    const init = initialLists(m.html);
+    if (Object.keys(init.lists).length) { m.lists = init.lists; m.values = { ...init.values, ...(m.values || {}) }; queueSave(); }
+  }
+  const { doc, fields, mode, lists } = prepare(m.html, m.lists || null);
+  st.fields = fields; st.mode = mode; st.lists = lists;
+  if (st.item && !lists.some((l) => l.items.some((it) => it.id === st.item))) st.item = null;
   fill(doc, fields, m.values || {});
   st.doc = doc;
+  const y = keepScroll ? [$('#tf-stage')?.scrollTop, $('#tf-fields')?.scrollTop, $('#tf-secs')?.scrollTop] : null;
   drawMain();
+  if (y) { if ($('#tf-stage')) $('#tf-stage').scrollTop = y[0] || 0; if ($('#tf-fields')) $('#tf-fields').scrollTop = y[1] || 0; if ($('#tf-secs')) $('#tf-secs').scrollTop = y[2] || 0; }
   fillPick();
+}
+
+// ---------------------------------------------------------------- seções
+const itemSummary = (id) => st.fields.filter((f) => f.item === id && f.kind === 'text').map((f) => st.m.values?.[f.key] ?? f.original).filter((v) => v && v.trim()).join(' · ');
+function sectionsHtml() {
+  if (!st.lists.length) return '';
+  return st.lists.map((l) => {
+    const comps = Object.entries(l.components);
+    return `<div class="card mb-3"><div class="card-body p-2">
+      <div class="d-flex align-items-center justify-content-between px-2 pt-1"><h2 class="h6 mb-0">${esc(l.label)}</h2><small class="text-body-secondary">${l.items.length} ${l.items.length === 1 ? 'seção' : 'seções'}</small></div>
+      <ol class="list-unstyled mb-2 mt-2 tf-secs" id="tf-secs">${l.items.map((it, i) => `
+        <li class="tf-sec p-2 rounded${st.item === it.id ? ' on' : ''}" data-item="${it.id}" data-list="${esc(l.name)}">
+          <div class="d-flex gap-2 align-items-center">
+            <span class="badge text-bg-secondary">${i + 1}</span>
+            <button type="button" class="btn btn-link btn-sm p-0 text-start text-truncate flex-grow-1 text-body" data-s="pick" title="Mostrar só os campos desta seção">${esc(itemSummary(it.id) || '(vazia)')}</button>
+            <div class="btn-group btn-group-sm" role="group" aria-label="Mover ou copiar">
+              <button class="btn btn-outline-secondary" type="button" data-s="up" title="Subir"${i ? '' : ' disabled'}><i class="bi bi-arrow-up"></i></button>
+              <button class="btn btn-outline-secondary" type="button" data-s="down" title="Descer"${i < l.items.length - 1 ? '' : ' disabled'}><i class="bi bi-arrow-down"></i></button>
+              <button class="btn btn-outline-secondary" type="button" data-s="dup" title="Duplicar"><i class="bi bi-copy"></i></button>
+              <button class="btn btn-outline-secondary" type="button" data-s="del" title="Apagar"><i class="bi bi-x-lg"></i></button>
+            </div>
+          </div>
+          <div class="d-flex gap-2 mt-1">
+            <select class="form-select form-select-sm" data-s="comp" aria-label="Tipo da seção ${i + 1}">${comps.map(([k, c]) => `<option value="${esc(k)}"${k === it.comp ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select>
+            ${l.styles.length ? `<select class="form-select form-select-sm" data-s="style" style="max-width:45%" aria-label="Estilo da seção ${i + 1}">${l.styles.map((x) => `<option value="${esc(x.cls)}"${x.cls === (it.style || '') ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select>` : ''}
+          </div>
+        </li>`).join('')}</ol>
+      <div class="d-flex gap-2 px-2 pb-1"><select class="form-select form-select-sm" id="tf-addcomp-${esc(l.name)}" aria-label="Tipo da nova seção">${comps.map(([k, c]) => `<option value="${esc(k)}">${esc(c.label)}</option>`).join('')}</select>
+        <button class="btn btn-outline-primary btn-sm text-nowrap" type="button" data-s="add" data-list="${esc(l.name)}"><i class="bi bi-plus-lg"></i> Seção</button></div>
+    </div></div>`;
+  }).join('');
+}
+function sectionOp(listName, fn) {
+  const items = st.m.lists[listName];
+  fn(items);
+  queueSave();
+  open(st.m, { keepScroll: true });
+}
+function onSection(b) {
+  const li = b.closest('[data-item]'), a = b.dataset.s;
+  if (a === 'add') {
+    const comp = $(`#tf-addcomp-${CSS.escape(b.dataset.list)}`).value, id = nextItemId(st.m.lists);
+    sectionOp(b.dataset.list, (items) => { const at = st.item ? items.findIndex((x) => x.id === st.item) + 1 : items.length; items.splice(at || items.length, 0, { id, comp, style: '' }); });
+    selectItem(id);
+    return;
+  }
+  if (!li) return;
+  const id = li.dataset.item, list = li.dataset.list;
+  if (a === 'pick') { selectItem(st.item === id ? null : id, true); return; }
+  sectionOp(list, (items) => {
+    const i = items.findIndex((x) => x.id === id);
+    if (a === 'up' && i > 0) [items[i - 1], items[i]] = [items[i], items[i - 1]];
+    if (a === 'down' && i < items.length - 1) [items[i + 1], items[i]] = [items[i], items[i + 1]];
+    if (a === 'dup') {
+      const nid = nextItemId(st.m.lists);
+      for (const [k, v] of Object.entries(st.m.values || {})) if (k.startsWith(id + '.')) st.m.values[nid + k.slice(id.length)] = v;
+      items.splice(i + 1, 0, { ...items[i], id: nid });
+    }
+    if (a === 'del') {
+      for (const k of Object.keys(st.m.values || {})) if (k.startsWith(id + '.')) delete st.m.values[k];
+      items.splice(i, 1);
+    }
+  });
+}
+function selectItem(id, scroll = false) {
+  st.item = id;
+  document.querySelectorAll('.tf-sec').forEach((x) => x.classList.toggle('on', x.dataset.item === id));
+  const doc = $('#tf-frame')?.contentDocument;
+  doc?.querySelectorAll('.tf-item-on').forEach((x) => x.classList.remove('tf-item-on'));
+  const el = id && doc?.querySelector(`[data-item="${CSS.escape(id)}"]`);
+  if (el) { el.classList.add('tf-item-on'); if (scroll) el.scrollIntoView?.({ block: 'nearest' }); }
+  filterFields();
+  if (id) document.querySelector(`.tf-sec[data-item="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' });
 }
 function queueSave() { clearTimeout(st.save); st.save = setTimeout(flush, 500); }
 function flush() { if (st.save && st.m) { clearTimeout(st.save); st.save = 0; saveModel(st.m); } }
@@ -132,11 +223,12 @@ function drawMain() {
   const labels = st.fields.filter((f) => f.role === 'label').length;
   $('#tf-main').innerHTML = `
     <div class="row g-3">
-      <div class="col-lg-4 order-2 order-lg-1"><div class="card"><div class="card-body p-2">
+      <div class="col-lg-4 order-2 order-lg-1">${sectionsHtml()}<div class="card"><div class="card-body p-2">
         <div class="d-flex gap-2 align-items-center p-2">
           <input class="form-control form-control-sm" id="tf-filter" placeholder="Filtrar campos…" aria-label="Filtrar campos">
           ${labels ? `<div class="form-check form-switch mb-0 small text-nowrap"><input class="form-check-input" type="checkbox" id="tf-showlab"><label class="form-check-label" for="tf-showlab">Rótulos</label></div>` : ''}
         </div>
+        <div class="small px-2" id="tf-itemnote" hidden></div>
         <div class="tf-fields" id="tf-fields">${st.fields.map(fieldRow).join('') || '<p class="small text-body-secondary p-2">Este modelo não tem textos.</p>'}</div>
         <div class="p-2 border-top"><button class="btn btn-link btn-sm p-0 text-body" type="button" data-a="reset"><i class="bi bi-arrow-counterclockwise"></i> Voltar tudo ao texto do modelo</button></div>
       </div></div></div>
@@ -160,10 +252,10 @@ function drawMain() {
         <p class="small text-body-secondary mt-2 mb-0">Clique num texto do documento para editar ali mesmo; clique numa imagem para trocar. ${st.mode === 'auto' ? 'Este modelo não tem marcações, então todo texto virou campo.' : 'Campos pelas marcações do modelo.'}</p>
       </div>
     </div>`;
-  showLabels(false);
+  filterFields();
   renderFrame();
 }
-function showLabels(on) { document.querySelectorAll('#tf-fields .label-row').forEach((r) => { r.hidden = !on; }); }
+function showLabels() { filterFields(); }
 
 function renderFrame() {
   const fr = $('#tf-frame');
@@ -189,6 +281,8 @@ function wireFrame(fr) {
     if (s) highlight(s.getAttribute(MARK), true);
   });
   doc.addEventListener('click', (e) => {
+    const it = e.target.closest?.('[data-item]');
+    if (it && it.dataset.item !== st.item) selectItem(it.dataset.item);
     const img = e.target.closest?.(`img[${IMARK}]`);
     if (!img) return;
     e.preventDefault();
@@ -197,6 +291,7 @@ function wireFrame(fr) {
   });
   doc.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { const s = e.target.closest?.(`[${MARK}]`); const f = s && st.fields.find((x) => x.key === s.getAttribute(MARK)); if (f && !f.multiline) e.preventDefault(); } });
   doc.querySelectorAll('a[href]').forEach((a) => a.addEventListener('click', (e) => e.preventDefault()));
+  if (st.item) selectItem(st.item);
   // espera imagens e fontes para medir
   Promise.all([...doc.images].map((i) => (i.complete ? 0 : new Promise((r) => { i.onload = i.onerror = r; }))).concat(doc.fonts?.ready || [])).then(fitPage);
   fitPage();
@@ -232,6 +327,9 @@ function setValue(k, v, { from = null, form = true } = {}) {
   const doc = $('#tf-frame')?.contentDocument;
   doc?.querySelectorAll(`[${MARK}="${CSS.escape(k)}"]`).forEach((s) => { if (s !== from && s.textContent !== v) s.textContent = v; if (/\n/.test(v)) s.style.whiteSpace = 'pre-wrap'; });
   st.doc.querySelectorAll(`[${MARK}="${CSS.escape(k)}"]`).forEach((s) => { s.textContent = v; });
+  if (doc) markEmpty(doc);
+  markEmpty(st.doc);
+  if (f?.item) { const b = document.querySelector(`.tf-sec[data-item="${CSS.escape(f.item)}"] [data-s=pick]`); if (b) b.textContent = itemSummary(f.item) || '(vazia)'; }
   if (form) { const inp = document.querySelector(`[data-f="${CSS.escape(k)}"]`); if (inp && inp !== document.activeElement && inp.value !== v) inp.value = v; }
   queueSave();
   clearTimeout(st.fitT); st.fitT = setTimeout(fitPage, 200);
@@ -256,6 +354,8 @@ function highlight(k, scroll) {
 
 // ---------------------------------------------------------------- eventos
 async function onClick(e) {
+  const sb = e.target.closest('button[data-s]');
+  if (sb) { if (sb.dataset.s === 'pick-none') selectItem(null); else onSection(sb); return; }
   const b = e.target.closest('[data-a]');
   if (!b) return;
   const a = b.dataset.a;
@@ -295,21 +395,26 @@ async function onChange(e) {
   if (t.id === 'tf-pick' && t.value && t.value !== st.m?.id) { flush(); const m = await getModel(t.value); if (m) open(m); }
   if (t.id === 'tf-name' && st.m) { st.m.name = t.value.trim() || 'Modelo'; await saveModel(st.m); fillPick(); }
   if (t.id === 'tf-showlab') showLabels(t.checked);
+  if (t.dataset.s === 'comp' || t.dataset.s === 'style') { const li = t.closest('[data-item]'); sectionOp(li.dataset.list, (items) => { const it = items.find((x) => x.id === li.dataset.item); if (t.dataset.s === 'comp') it.comp = t.value; else it.style = t.value; }); }
   if (t.dataset.img) { const f = t.files[0]; t.value = ''; if (f) setImage(t.dataset.img, await readAs(f, 'readAsDataURL')); }
   if (t.id === 'tf-photo') { const f = t.files[0]; t.value = ''; if (f) readPhoto(f); }
 }
 function onInput(e) {
   const t = e.target;
   if (t.dataset.f && st.m) { setValue(t.dataset.f, t.value, { form: false }); highlight(t.dataset.f, false); }
-  if (t.id === 'tf-filter') {
-    const q = t.value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-    const showLab = $('#tf-showlab')?.checked;
-    document.querySelectorAll('#tf-fields .tf-row').forEach((r) => {
-      const f = st.fields.find((x) => x.key === r.dataset.k);
-      const hay = `${f.label} ${st.m.values?.[f.key] ?? f.original}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-      r.hidden = (q && !hay.includes(q)) || (!q && f.role === 'label' && !showLab);
-    });
-  }
+  if (t.id === 'tf-filter') filterFields();
+}
+function filterFields() {
+  const q = ($('#tf-filter')?.value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const showLab = $('#tf-showlab')?.checked;
+  document.querySelectorAll('#tf-fields .tf-row').forEach((r) => {
+    const f = st.fields.find((x) => x.key === r.dataset.k);
+    if (!f) return;
+    const hay = `${f.label} ${st.m.values?.[f.key] ?? f.original}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    r.hidden = (st.item && f.item !== st.item) || (q && !hay.includes(q)) || (!q && !st.item && f.role === 'label' && !showLab);
+  });
+  const note = $('#tf-itemnote');
+  if (note) { note.hidden = !st.item; note.innerHTML = st.item ? `Campos da seção selecionada · <button type="button" class="btn btn-link btn-sm p-0 align-baseline" data-s="pick-none">ver todos</button>` : ''; }
 }
 
 // ---------------------------------------------------------------- exportar
